@@ -1,0 +1,490 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NHL MoneyPuck Pipeline</title>
+  <style>
+    :root { --bg:#0b1220; --panel:#0f1627; --muted:#8b95a7; --text:#e6edf3; --accent:#4f8cff; --accent2:#22c55e; --border:#1e2a42; --chip:#17223a; }
+    html,body { height:100%; }
+    body { margin:0; background:var(--bg); color:var(--text); font: 14px/1.5 system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif; }
+    .shell { display:flex; min-height:100vh; }
+    .sidebar { flex: 0 0 320px; min-width: 280px; border-right:1px solid var(--border); background:var(--panel); padding: 20px; position: sticky; top:0; align-self:flex-start; height:100vh; overflow:auto; }
+    .main { flex:1 1 auto; min-width: 0; display:flex; flex-direction:column; }
+    .topbar { display:flex; align-items:center; justify-content:space-between; padding: 16px 20px; border-bottom:1px solid var(--border); position: sticky; top:0; background: rgba(11,18,32,0.8); backdrop-filter: blur(6px); z-index: 2; }
+    h1 { font-size: 18px; margin: 0; letter-spacing: 0.2px; }
+    .status-pill { font-size:12px; padding:6px 10px; border:1px solid var(--border); border-radius:999px; background: var(--chip); color: var(--muted); }
+    .tabs { display:flex; gap:8px; padding: 12px 16px; border-bottom:1px solid var(--border); }
+    .tab { padding:8px 12px; border:1px solid var(--border); border-radius:8px; background: var(--panel); color: var(--text); cursor:pointer; }
+    .tab.active { border-color: var(--accent); }
+    .content { padding: 16px; min-width: 0; }
+
+    .section { margin:18px 0 10px; font-weight:600; color: var(--muted); }
+    .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0; }
+    .btn { background: var(--chip); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; cursor: pointer; }
+    .btn.primary { border-color: var(--accent); }
+    .btn:hover { border-color: var(--accent); }
+    .input, select { background: var(--chip); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+    label { color: var(--muted); }
+
+    .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px; overflow: hidden; }
+    pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
+
+    .cards { display:grid; grid-template-columns: repeat(auto-fill, minmax(320px,1fr)); gap:12px; }
+    .card { background:#0f172a; border: 1px solid var(--border); border-radius:12px; padding:12px; }
+    .card h4 { margin:0 0 8px; font-size:16px; }
+
+    .table-wrap { max-height: 60vh; overflow:auto; max-width:100%; }
+    /* Let the table grow naturally and scroll horizontally */
+    table { width: max-content; min-width: 100%; border-collapse: collapse; table-layout: auto; }
+    th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--border); font-size:13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+    th { color: var(--muted); position: sticky; top: 0; background: var(--panel); z-index:1; }
+
+    .pagination { display:flex; gap:8px; align-items:center; justify-content:flex-end; padding: 10px 0; }
+    .spacer { flex:1; }
+    .kpis { display:flex; gap:12px; flex-wrap:wrap; }
+    .kpi { background: var(--chip); border:1px solid var(--border); border-radius:10px; padding:10px 12px; min-width:160px; }
+    .kpi .label { color: var(--muted); font-size:12px; }
+    .kpi .value { font-size:18px; font-weight:600; }
+
+    @media (max-width: 960px) {
+      .sidebar { width: 100%; min-width: 0; height:auto; position:static; }
+      .shell { flex-direction: column; }
+    }
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <div class="section">Controls</div>
+      <div class="row">
+        <button class="btn primary" id="runBtn">Run Now</button>
+      </div>
+      <div class="row">
+        <button class="btn" id="enableBtn">Enable Schedule</button>
+        <button class="btn" id="disableBtn">Disable</button>
+      </div>
+      <div class="row">
+        <label>Interval <input class="input" id="interval" type="number" value="15" min="1" style="width:90px"></label>
+      </div>
+      <div class="row">
+        <label>Start <input class="input" id="startHour" type="number" value="16" min="0" max="23" style="width:90px"></label>
+        <label>End <input class="input" id="endHour" type="number" value="1" min="0" max="23" style="width:90px"></label>
+      </div>
+      <div class="row">
+        <button class="btn" id="updateBtn">Update Schedule</button>
+      </div>
+
+      <div class="section">Quick Look</div>
+      <div class="row">
+        <button class="btn" id="todayBtn">Load Today</button>
+        <button class="btn" id="latestBtn">Load Latest</button>
+      </div>
+      <div class="row">
+        <input class="input" id="date" type="text" placeholder="YYYYMMDD" style="width:140px" />
+        <button class="btn" id="historyBtn">Load Date</button>
+      </div>
+      <div class="row">
+        <button class="btn" id="backfillFinalsBtn">Backfill Finals (10 months)</button>
+      </div>
+      <div class="row" id="backfillStatusRow" style="display:none; flex-direction:column; align-items:stretch; gap:6px">
+        <div class="muted" id="backfillText">Backfill: starting…</div>
+        <div style="background:#132036; height:8px; border-radius:6px; overflow:hidden;">
+          <div id="backfillBar" style="height:8px; width:0%; background:var(--accent);"></div>
+        </div>
+      </div>
+
+      <div class="section">Preview Query</div>
+      <div class="row">
+        <label>Table
+          <select class="input" id="table">
+            <option value="moneypuck_predictions">moneypuck_predictions</option>
+            <option value="moneypuck_prediction_snapshots">moneypuck_prediction_snapshots</option>
+            <option value="vw_moneypuck_last_pregame">vw_moneypuck_last_pregame</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <label>Limit <input class="input" id="limit" type="number" value="100" min="1" max="1000" style="width:90px" /></label>
+        <label>Offset <input class="input" id="offset" type="number" value="0" min="0" style="width:100px" /></label>
+      </div>
+      <div class="row">
+        <label>Order By
+          <select class="input" id="orderBy">
+            <option value="">(default)</option>
+            <option value="DateTime">DateTime</option>
+            <option value="CapturedAt">CapturedAt</option>
+            <option value="SourceDate">SourceDate</option>
+            <option value="created_at">created_at</option>
+          </select>
+        </label>
+        <label>Desc
+          <select class="input" id="desc"><option value="true">true</option><option value="false">false</option></select>
+        </label>
+      </div>
+      <div class="row">
+        <input class="input" id="filterTeam" type="text" placeholder="Team contains" style="flex:1" />
+      </div>
+      <div class="row">
+        <input class="input" id="filterDate" type="text" placeholder="YYYYMMDD" style="width:140px" />
+        <button class="btn" id="previewBtn">Run Preview</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div class="topbar">
+        <h1>NHL MoneyPuck Pipeline</h1>
+        <span class="status-pill" id="statusPill">Loading status…</span>
+      </div>
+
+      <div class="tabs">
+        <button class="tab active" data-tab="dashboard">Dashboard</button>
+        <button class="tab" data-tab="preview">Preview</button>
+        <button class="tab" data-tab="analytics">Analytics</button>
+      </div>
+
+      <section class="content" id="tab-dashboard">
+        <div class="section">Schedule Status</div>
+        <div class="panel"><pre id="status"></pre></div>
+
+        <div class="section">Recent Data</div>
+        <div class="panel">
+          <div id="cards" class="cards" style="display:none"></div>
+          <pre id="output"></pre>
+        </div>
+      </section>
+
+      <section class="content" id="tab-preview" style="display:none">
+        <div class="panel">
+          <div class="pagination">
+            <div class="spacer"></div>
+            <button class="btn" id="prevPage">Prev</button>
+            <button class="btn" id="nextPage">Next</button>
+            <button class="btn" id="downloadCsv">Download CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table id="tablePreview"></table>
+          </div>
+          <div class="pagination">
+            <div class="spacer"></div>
+            <button class="btn" id="prevPage2">Prev</button>
+            <button class="btn" id="nextPage2">Next</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="content" id="tab-analytics" style="display:none">
+        <div class="panel">
+          <div class="row" style="justify-content:space-between">
+            <div>
+              <input class="input" id="anaStart" placeholder="Start YYYYMMDD" style="width:140px"/>
+              <input class="input" id="anaEnd" placeholder="End YYYYMMDD" style="width:140px"/>
+              <button class="btn" id="loadAnalytics">Load Analytics</button>
+            </div>
+            <div class="kpis" id="anaSummaryKpis"></div>
+          </div>
+          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:16px; align-items:center">
+            <div>
+              <div class="muted">Accuracy by Date</div>
+              <canvas id="chartDate" height="220"></canvas>
+            </div>
+            <div>
+              <div class="muted">Accuracy by Probability Bucket</div>
+              <canvas id="chartBucket" height="220"></canvas>
+            </div>
+          </div>
+          <div class="section">Bankroll (stake/payout)</div>
+          <div class="row">
+            <input class="input" id="stake" type="number" value="100" step="1" style="width:120px" />
+            <input class="input" id="payout" type="number" value="150" step="1" style="width:120px" />
+            <button class="btn" id="loadBankroll">Compute</button>
+            <div id="bankrollSummary" class="muted"></div>
+          </div>
+          <canvas id="chartBankroll" height="220"></canvas>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const state = { previewOffset: 0 };
+
+    function setActiveTab(name) {
+      document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+      document.getElementById('tab-dashboard').style.display = name === 'dashboard' ? '' : 'none';
+      document.getElementById('tab-preview').style.display = name === 'preview' ? '' : 'none';
+      document.getElementById('tab-analytics').style.display = name === 'analytics' ? '' : 'none';
+    }
+
+    document.querySelectorAll('.tab').forEach(btn => btn.onclick = () => setActiveTab(btn.dataset.tab));
+
+    async function api(path, options={}) {
+      const res = await fetch(path, { headers: { 'Content-Type': 'application/json' }, ...options });
+      if (!res.ok) throw new Error(await res.text());
+      return res.json();
+    }
+
+    function renderCards(rows) {
+      const cards = document.getElementById('cards');
+      cards.innerHTML = '';
+      if (!rows || !rows.length) { cards.style.display='none'; return; }
+      cards.style.display='grid';
+      rows.forEach(r => {
+        const el = document.createElement('div');
+        el.className = 'card';
+        const title = (r.Team_1_Name || r.GameKey || 'Record') + (r.Team_2_Name ? ' vs ' + r.Team_2_Name : '');
+        el.innerHTML = `<h4>${title}</h4>
+          <div class="muted">Date: ${r.SourceDate || r.CapturedAt || r.DateTime || ''}</div>
+          <div>Phase: ${r.Phase || ''}</div>
+          <div>Predictions: ${(r.Team_1_Prediction ?? '')} / ${(r.Team_2_Prediction ?? '')}</div>
+          <div>Score: ${(r.Team_1_Score ?? '')} - ${(r.Team_2_Score ?? '')}</div>`;
+        cards.appendChild(el);
+      });
+    }
+
+    function updateStatusPill(s) {
+      const pill = document.getElementById('statusPill');
+      pill.textContent = s.scheduled ? 'Scheduler: ON' : 'Scheduler: OFF';
+    }
+
+    function renderTable(rows) {
+      const table = document.getElementById('tablePreview');
+      table.innerHTML = '';
+      if (!rows || !rows.length) { table.innerHTML = '<tr><td class="muted">No rows</td></tr>'; return; }
+      const cols = Object.keys(rows[0]);
+      const thead = document.createElement('thead');
+      const trh = document.createElement('tr');
+      cols.forEach(c => {
+        const th = document.createElement('th');
+        th.textContent = c;
+        th.style.cursor = 'pointer';
+        th.onclick = async () => {
+          // Toggle sort when clicking a header
+          const ob = document.getElementById('orderBy');
+          const descSel = document.getElementById('desc');
+          const current = ob.value || '';
+          if (current === c) {
+            descSel.value = descSel.value === 'true' ? 'false' : 'true';
+          } else {
+            ob.value = c;
+            descSel.value = 'true';
+          }
+          try { await runPreview(); } catch (e) { alert(e); }
+        };
+        // Visual indicator of active sort
+        const active = (document.getElementById('orderBy').value || '') === c;
+        if (active) {
+          const dir = document.getElementById('desc').value === 'true' ? '▼' : '▲';
+          th.textContent = c + ' ' + dir;
+        }
+        trh.appendChild(th);
+      });
+      thead.appendChild(trh);
+      const tbody = document.createElement('tbody');
+      rows.forEach(r => {
+        const tr = document.createElement('tr');
+        cols.forEach(c => { const td = document.createElement('td'); const v = r[c]; td.textContent = v ?? ''; td.title = v == null ? '' : String(v); tr.appendChild(td); });
+        tbody.appendChild(tr);
+      });
+      table.appendChild(thead); table.appendChild(tbody);
+    }
+
+    function toCsv(rows) {
+      if (!rows || !rows.length) return '';
+      const cols = Object.keys(rows[0]);
+      const esc = v => String(v ?? '').replaceAll('"', '""');
+      const head = cols.map(esc).join(',');
+      const body = rows.map(r => cols.map(c => '"'+esc(r[c])+'"').join(',')).join('\n');
+      return head + '\n' + body;
+    }
+
+    async function refreshStatus() {
+      try {
+        const s = await api('/schedule/status');
+        document.getElementById('status').textContent = JSON.stringify(s, null, 2);
+        updateStatusPill(s);
+      } catch (e) {
+        document.getElementById('status').textContent = e.toString();
+      }
+    }
+
+    document.getElementById('runBtn').onclick = async () => {
+      try { const r = await api('/run', { method: 'POST' }); document.getElementById('output').textContent = JSON.stringify(r, null, 2); renderCards(null); refreshStatus(); } catch (e) { alert(e); }
+    };
+    document.getElementById('enableBtn').onclick = async () => {
+      try { const r = await api('/schedule', { method: 'POST', body: JSON.stringify({ enable: true }) }); document.getElementById('output').textContent = JSON.stringify(r, null, 2); renderCards(null); refreshStatus(); } catch (e) { alert(e); }
+    };
+    document.getElementById('disableBtn').onclick = async () => {
+      try { const r = await api('/schedule', { method: 'POST', body: JSON.stringify({ enable: false }) }); document.getElementById('output').textContent = JSON.stringify(r, null, 2); renderCards(null); refreshStatus(); } catch (e) { alert(e); }
+    };
+    document.getElementById('updateBtn').onclick = async () => {
+      const interval = parseInt(document.getElementById('interval').value, 10);
+      const startHour = parseInt(document.getElementById('startHour').value, 10);
+      const endHour = parseInt(document.getElementById('endHour').value, 10);
+      try { const r = await api('/schedule', { method: 'POST', body: JSON.stringify({ enable: true, interval_minutes: interval, start_hour: startHour, end_hour: endHour }) }); document.getElementById('output').textContent = JSON.stringify(r, null, 2); renderCards(null); refreshStatus(); } catch (e) { alert(e); }
+    };
+    document.getElementById('todayBtn').onclick = async () => {
+      try { const r = await api('/predictions/today'); document.getElementById('output').textContent = JSON.stringify(r, null, 2); renderCards([...(r.pregame||[]), ...(r.finals||[])]); setActiveTab('dashboard'); } catch (e) { alert(e); }
+    };
+    document.getElementById('latestBtn').onclick = async () => {
+      try { const r = await api('/predictions/latest'); document.getElementById('output').textContent = JSON.stringify(r, null, 2); renderCards([...(r.pregame||[]), ...(r.finals||[])]); setActiveTab('dashboard'); } catch (e) { alert(e); }
+    };
+    document.getElementById('historyBtn').onclick = async () => {
+      const d = document.getElementById('date').value.trim(); if (!/^\d{8}$/.test(d)) return alert('Enter YYYYMMDD');
+      try { const r = await api('/predictions/history?date=' + d); document.getElementById('output').textContent = JSON.stringify(r, null, 2); renderCards([...(r.pregame||[]), ...(r.finals||[])]); setActiveTab('dashboard'); } catch (e) { alert(e); }
+    };
+    document.getElementById('backfillFinalsBtn').onclick = async () => {
+      try {
+        const r = await api('/backfill/finals', { method: 'POST', body: JSON.stringify({ months: 10 }) });
+        document.getElementById('output').textContent = JSON.stringify(r, null, 2);
+        document.getElementById('backfillStatusRow').style.display = 'flex';
+        pollBackfill();
+      } catch (e) { alert(e); }
+    };
+
+    async function pollBackfill() {
+      try {
+        const s = await api('/backfill/status');
+        const row = document.getElementById('backfillStatusRow');
+        const bar = document.getElementById('backfillBar');
+        const txt = document.getElementById('backfillText');
+        const pct = s.total_days ? Math.floor((s.processed_days / s.total_days) * 100) : 0;
+        bar.style.width = pct + '%';
+        txt.textContent = s.running ? `Backfill ${s.processed_days}/${s.total_days} (${pct}%) last=${s.last_date}` : `Backfill done: ${s.inserted_or_updated} rows`;
+        row.style.display = s.running || s.finished_at ? 'flex' : 'none';
+        if (s.running) setTimeout(pollBackfill, 1000);
+      } catch (e) {
+        // stop polling on error
+      }
+    }
+
+    async function runPreview() {
+      const t = document.getElementById('table').value;
+      const lim = parseInt(document.getElementById('limit').value, 10) || 100;
+      const off = state.previewOffset || 0;
+      const ob = document.getElementById('orderBy').value;
+      const desc = document.getElementById('desc').value;
+      const fdate = document.getElementById('filterDate').value.trim();
+      const fteam = document.getElementById('filterTeam').value.trim();
+      const q = new URLSearchParams({ table: t, limit: String(lim), offset: String(off) });
+      if (ob) q.set('order_by', ob);
+      q.set('desc', desc);
+      if (fdate) q.set('date', fdate);
+      if (fteam) q.set('team', fteam);
+      const r = await api(`/preview?${q.toString()}`);
+      renderTable(r.rows);
+      document.getElementById('output').textContent = JSON.stringify(r, null, 2);
+      setActiveTab('preview');
+      return r;
+    }
+
+    document.getElementById('previewBtn').onclick = async () => { state.previewOffset = 0; try { await runPreview(); } catch (e) { alert(e); } };
+    document.getElementById('prevPage').onclick = async () => { state.previewOffset = Math.max(0, state.previewOffset - (parseInt(document.getElementById('limit').value,10)||100)); try { await runPreview(); } catch (e) { alert(e); } };
+    document.getElementById('nextPage').onclick = async () => { state.previewOffset += (parseInt(document.getElementById('limit').value,10)||100); try { await runPreview(); } catch (e) { alert(e); } };
+    document.getElementById('prevPage2').onclick = async () => { document.getElementById('prevPage').click(); };
+    document.getElementById('nextPage2').onclick = async () => { document.getElementById('nextPage').click(); };
+
+    document.getElementById('downloadCsv').onclick = async () => {
+      try {
+        const data = await runPreview();
+        const csv = toCsv(data.rows);
+        const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = `${data.table}-${Date.now()}.csv`;
+        document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      } catch (e) { alert(e); }
+    };
+
+    refreshStatus();
+
+    // Analytics with Chart.js
+    let chartDate, chartBucket;
+    let chartBankroll;
+    async function loadAnalytics() {
+      const s = document.getElementById('anaStart').value.trim();
+      const e = document.getElementById('anaEnd').value.trim();
+      const qs = new URLSearchParams(); if (s) qs.set('start', s); if (e) qs.set('end', e);
+      const data = await api('/analytics/pregame_summary' + (qs.toString() ? ('?' + qs.toString()) : ''));
+      const acc = data.overall.accuracy == null ? null : (data.overall.accuracy*100);
+      const kpis = document.getElementById('anaSummaryKpis');
+      kpis.innerHTML = '';
+      const addKpi = (label, value) => { const d=document.createElement('div'); d.className='kpi'; d.innerHTML=`<div class="label">${label}</div><div class="value">${value}</div>`; kpis.appendChild(d); };
+      addKpi('Total Games', data.overall.total);
+      addKpi('Correct Picks', data.overall.correct);
+      addKpi('Accuracy', acc==null? 'n/a' : acc.toFixed(1)+'%');
+
+      const dateLabels = data.by_date.map(r=>r.d);
+      const dateVals = data.by_date.map(r=> (r.accuracy ?? 0)*100);
+      const bucketLabels = data.by_bucket.map(r=> r.bucket + '%');
+      const bucketVals = data.by_bucket.map(r=> (r.accuracy ?? 0)*100);
+
+      const darkGrid = '#24324a';
+      const darkText = '#9aa4b2';
+
+      const ctxL = document.getElementById('chartDate');
+      if (chartDate) chartDate.destroy();
+      chartDate = new Chart(ctxL, {
+        type: 'line',
+        data: { labels: dateLabels, datasets: [{ label: 'Accuracy', data: dateVals, borderColor: '#4f8cff', backgroundColor: 'rgba(79,140,255,0.2)', tension: 0.3, fill: true, pointRadius: 0 }] },
+        options: {
+          responsive: true,
+          scales: {
+            x: { ticks: { color: darkText, maxTicksLimit: 8 }, grid: { color: darkGrid } },
+            y: { beginAtZero: true, max: 100, ticks: { color: darkText, callback: v => v+'%' }, grid: { color: darkGrid } }
+          },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => c.parsed.y.toFixed(1)+'%' } } }
+        }
+      });
+
+      const ctxB = document.getElementById('chartBucket');
+      if (chartBucket) chartBucket.destroy();
+      chartBucket = new Chart(ctxB, {
+        type: 'bar',
+        data: { labels: bucketLabels, datasets: [{ label: 'Accuracy', data: bucketVals, backgroundColor: '#22c55e' }] },
+        options: {
+          responsive: true,
+          scales: {
+            x: { ticks: { color: darkText }, grid: { display:false } },
+            y: { beginAtZero: true, max: 100, ticks: { color: darkText, callback: v => v+'%' }, grid: { color: darkGrid } }
+          },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => c.parsed.y.toFixed(1)+'%' } } }
+        }
+      });
+    }
+
+    async function loadBankroll() {
+      const s = document.getElementById('anaStart').value.trim();
+      const e = document.getElementById('anaEnd').value.trim();
+      const stake = parseFloat(document.getElementById('stake').value || '100');
+      const payout = parseFloat(document.getElementById('payout').value || '150');
+      const qs = new URLSearchParams({ stake: String(stake), payout: String(payout) });
+      if (s) qs.set('start', s); if (e) qs.set('end', e);
+      const data = await api('/analytics/bankroll?' + qs.toString());
+      const labels = data.series.map(r=>r.date);
+      const vals = data.series.map(r=>r.cumulative);
+      const ctx = document.getElementById('chartBankroll');
+      if (chartBankroll) chartBankroll.destroy();
+      chartBankroll = new Chart(ctx, {
+        type: 'line',
+        data: { labels, datasets: [{ label: 'Cumulative Profit ($)', data: vals, borderColor: '#f59e0b', backgroundColor: 'rgba(245,158,11,0.2)', tension: 0.2, fill: true, pointRadius: 0 }] },
+        options: {
+          responsive: true,
+          scales: {
+            x: { ticks: { color: '#9aa4b2', maxTicksLimit: 8 }, grid: { color: '#24324a' } },
+            y: { ticks: { color: '#9aa4b2' }, grid: { color: '#24324a' } }
+          },
+          plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => '$' + c.parsed.y.toFixed(2) } } }
+        }
+      });
+      const roi = data.roi == null ? 'n/a' : (data.roi*100).toFixed(1)+'%';
+      document.getElementById('bankrollSummary').textContent = `Final: $${data.final.toFixed(2)} (ROI ${roi})`;
+      setActiveTab('analytics');
+    }
+
+    document.getElementById('loadAnalytics').onclick = async () => { try { await loadAnalytics(); setActiveTab('analytics'); } catch (e) { alert(e); } };
+    document.getElementById('loadBankroll').onclick = async () => { try { await loadBankroll(); } catch (e) { alert(e); } };
+  </script>
+</body>
+</html> 

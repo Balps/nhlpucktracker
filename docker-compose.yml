@@ -1,0 +1,52 @@
+services:
+  singlestore:
+    image: singlestore/cluster-in-a-box:latest
+    platform: linux/amd64
+    container_name: moneypuck-singlestore
+    environment:
+      LICENSE_KEY: ${SINGLESTORE_LICENSE_KEY:-}
+      ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-changeme}
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/memsql
+    restart: unless-stopped
+
+  api:
+    build: .
+    command: uvicorn api.app:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    environment:
+      DB_HOST: ${DB_HOST:-singlestore}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_USER: ${DB_USER:-root}
+      DB_PASSWORD: ${DB_PASSWORD:-${MYSQL_ROOT_PASSWORD:-changeme}}
+      DB_DATABASE: ${DB_DATABASE:-NHL}
+    depends_on:
+      - singlestore
+    restart: unless-stopped
+
+  pipeline:
+    build: .
+    volumes:
+      - .:/app
+      - ./logs:/app/logs
+    env_file:
+      - .env
+    environment:
+      DB_HOST: ${DB_HOST:-singlestore}
+      DB_PORT: ${DB_PORT:-3306}
+      DB_USER: ${DB_USER:-root}
+      DB_PASSWORD: ${DB_PASSWORD:-${MYSQL_ROOT_PASSWORD:-changeme}}
+      DB_DATABASE: ${DB_DATABASE:-NHL}
+    depends_on:
+      - singlestore
+    restart: unless-stopped
+
+volumes:
+  mysql_data: {} 
